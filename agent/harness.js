@@ -66,15 +66,17 @@ export async function buildSystemPrompt(agentConfig, options = {}) {
   // Layer 3: System Instructions (tools, heartbeat, operational)
   const systemInstructions = `## Available Tools
 
-**Trading**: get_account, get_positions, get_orders, place_buy_order, place_sell_order, place_managed_position, get_managed_positions, close_managed_position, cancel_order
-**Options**: place_options_order, get_options_positions, get_options_position, get_options_chain
-**Market Data**: get_quote, get_latest_bar, get_historical_bars, analyze_stocks
-**News**: get_news, search_news, get_market_news, get_quick_market_intelligence, get_cleaned_news, get_marketwatch_topstories
-**Agent Config**: update_agent_prompt, update_strategy_rules, get_agent_config, set_heartbeat, update_permissions, set_session_mode, create_agent, create_strategy, assign_agent_to_sandbox
-**Heartbeat**: get_heartbeat_profiles, apply_heartbeat_profile, get_heartbeat_phases, update_heartbeat_phase
-**Logging**: log_decision, log_activity, get_activity_log
-**Trade History**: find_similar_setups, store_trade_setup, get_trade_stats
-**Utility**: get_datetime, wait
+## Your Available Tools (DO NOT call get_agent_config to discover these)
+
+**Trading**: prophet_get_account, prophet_get_positions, prophet_get_orders, prophet_place_buy_order, prophet_place_sell_order, prophet_place_managed_position, prophet_get_managed_positions, prophet_close_managed_position, prophet_cancel_order
+**Options**: prophet_place_options_order, prophet_get_options_positions, prophet_get_options_position, prophet_get_options_chain
+**Market Data**: prophet_get_quote, prophet_get_latest_bar, prophet_get_historical_bars, prophet_analyze_stocks
+**News**: prophet_get_news, prophet_search_news, prophet_get_market_news, prophet_get_quick_market_intelligence, prophet_get_cleaned_news, prophet_get_marketwatch_topstories, prophet_get_marketwatch_realtime
+**Agent Config**: prophet_update_agent_prompt, prophet_update_strategy_rules, prophet_get_agent_config, prophet_set_heartbeat, prophet_update_permissions, prophet_set_session_mode, prophet_create_agent, prophet_create_strategy, prophet_assign_agent_to_sandbox
+**Heartbeat**: prophet_get_heartbeat_profiles, prophet_apply_heartbeat_profile, prophet_get_heartbeat_phases, prophet_update_heartbeat_phase
+**Logging**: prophet_log_decision, prophet_log_activity, prophet_get_activity_log
+**Trade History**: prophet_find_similar_setups, prophet_store_trade_setup, prophet_get_trade_stats
+**Utility**: prophet_get_datetime, prophet_wait
 
 ## Heartbeat Behavior
 
@@ -107,18 +109,49 @@ Heartbeat control:
   return `${identity}\n\n${rulesBlock}\n\n${systemInstructions}`;
 }
 
-// ── Check CLI auth ─────────────────────────────────────────────────
-export function checkCliAuth() {
-  // API key in env takes precedence — OpenCode picks it up automatically
-  if (process.env.ANTHROPIC_API_KEY) return true;
+
+// Updated auth check
+export async function checkCliAuth() {
+  // Support OpenRouter + OpenCode
+  if (process.env.OPENCODE_API_KEY || process.env.OPENROUTER_API_KEY) {
+    return true;
+  }
+
+  // Fallback: check via CLI
   try {
-    const out = execSync('opencode auth list 2>&1', { timeout: 5000, encoding: 'utf-8' });
-    // Look for Anthropic credential (oauth or env) in the output
-    return out.includes('Anthropic');
-  } catch {
+    const { execSync } = await import('child_process');
+    const out = execSync('opencode auth list 2>&1', { 
+      timeout: 5000, 
+      encoding: 'utf-8' 
+    }).toLowerCase();
+
+    return out.includes('opencode') || out.includes('logged in');
+  } catch (err) {
+    console.warn("[harness] Could not check opencode auth:", err.message);
     return false;
   }
 }
+// // ── Check CLI auth ─────────────────────────────────────────────────
+// export async function checkCliAuth() {   // ← Added "async" here
+//   // We only care about OpenCode Zen or Gemini
+//   if (process.env.OPENCODE_API_KEY || process.env.GEMINI_API_KEY) {
+//     return true;
+//   }
+
+//   // Fallback: try checking via CLI
+//   try {
+//     const { execSync } = await import('child_process');
+//     const out = execSync('opencode auth list 2>&1', { 
+//       timeout: 5000, 
+//       encoding: 'utf-8' 
+//     }).toLowerCase();
+
+//     return out.includes('opencode') || out.includes('logged in') || out.includes('zen');
+//   } catch (err) {
+//     console.warn("[harness] Could not check opencode auth via CLI:", err.message);
+//     return false;
+//   }
+// }
 
 // ── Agent State ────────────────────────────────────────────────────
 export class AgentState extends EventEmitter {
@@ -263,7 +296,7 @@ export class AgentHarness {
     if (this.state.running) return;
 
     // Check CLI auth
-    if (!this.checkCliAuthFn()) {
+    if (!(await this.checkCliAuthFn())) {
       throw new Error('OpenCode not authenticated. Run "opencode auth login" or set ANTHROPIC_API_KEY in .env');
     }
 
@@ -486,16 +519,18 @@ The user/operator is sending you a direct message. Read it carefully and respond
 
 ## Your Available Tools (DO NOT call get_agent_config to discover these)
 
-**Trading**: get_account, get_positions, get_orders, place_buy_order, place_sell_order, place_managed_position, get_managed_positions, close_managed_position, cancel_order
-**Options**: place_options_order, get_options_positions, get_options_position, get_options_chain
-**Market Data**: get_quote, get_latest_bar, get_historical_bars, analyze_stocks
-**News**: get_news, search_news, get_market_news, get_quick_market_intelligence, get_cleaned_news, get_marketwatch_topstories, get_marketwatch_realtime
-**Intelligence**: aggregate_and_summarize_news, list_news_summaries, get_news_summary
-**Agent Config**: update_agent_prompt, update_strategy_rules, get_agent_config, set_heartbeat, update_permissions, set_session_mode, create_agent, create_strategy, assign_agent_to_sandbox
-**Heartbeat**: get_heartbeat_profiles, apply_heartbeat_profile, get_heartbeat_phases, update_heartbeat_phase
-**Logging**: log_decision, log_activity, get_activity_log
-**Trade History**: find_similar_setups, store_trade_setup, get_trade_stats
-**Utility**: get_datetime, wait
+## Your Available Tools (DO NOT call get_agent_config to discover these)
+
+**Trading**: prophet_get_account, prophet_get_positions, prophet_get_orders, prophet_place_buy_order, prophet_place_sell_order, prophet_place_managed_position, prophet_get_managed_positions, prophet_close_managed_position, prophet_cancel_order
+**Options**: prophet_place_options_order, prophet_get_options_positions, prophet_get_options_position, prophet_get_options_chain
+**Market Data**: prophet_get_quote, prophet_get_latest_bar, prophet_get_historical_bars, prophet_analyze_stocks
+**News**: prophet_get_news, prophet_search_news, prophet_get_market_news, prophet_get_quick_market_intelligence, prophet_get_cleaned_news, prophet_get_marketwatch_topstories, prophet_get_marketwatch_realtime
+**Intelligence**: prophet_aggregate_and_summarize_news, prophet_list_news_summaries, prophet_get_news_summary
+**Agent Config**: prophet_update_agent_prompt, prophet_update_strategy_rules, prophet_get_agent_config, prophet_set_heartbeat, prophet_update_permissions, prophet_set_session_mode, prophet_create_agent, prophet_create_strategy, prophet_assign_agent_to_sandbox
+**Heartbeat**: prophet_get_heartbeat_profiles, prophet_apply_heartbeat_profile, prophet_get_heartbeat_phases, prophet_update_heartbeat_phase
+**Logging**: prophet_log_decision, prophet_log_activity, prophet_get_activity_log
+**Trade History**: prophet_find_similar_setups, prophet_store_trade_setup, prophet_get_trade_stats
+**Utility**: prophet_get_datetime, prophet_wait
 
 ## Instructions
 - If the user asks to create a new agent: use create_agent to create it, then optionally create_strategy for its rules, then assign_agent_to_sandbox to activate it.
@@ -506,7 +541,7 @@ The user/operator is sending you a direct message. Read it carefully and respond
 ${userBlock}`;
 
     try {
-      const result = await this._runClaude(prompt, model);
+      const result = await this._runModel(prompt, model);
       if (result.error) throw new Error(result.error);
       // Text already streamed via _handleOpenCodeEvent agent_text events
       if (result.toolCalls) this.state.stats.toolCalls += result.toolCalls;
@@ -598,7 +633,7 @@ ${userBlock}`;
     const prompt = `[HEARTBEAT #${beatNum}] Phase: ${PHASE_DEFAULTS[phase].label}. Time: ${new Date().toLocaleString('en-US', { timeZone: 'America/New_York' })} ET. Current heartbeat interval: ${this.state.heartbeatSeconds}s.${permStr}\n\nPerform your duties for this phase.`;
 
     try {
-      const result = await this._runClaude(prompt, model);
+      const result = await this._runModel(prompt, model);
       if (result.error) {
         throw new Error(result.error);
       }
@@ -633,13 +668,17 @@ ${userBlock}`;
   /**
    * Run opencode as subprocess with MCP tools and stream JSON events
    */
-  _runClaude(prompt, model) {
+/**
+   * Run opencode as subprocess with MCP tools
+   */
+  _runModel(prompt, model) {
     return new Promise((resolve, reject) => {
       const sessionEpoch = this._sessionEpoch;
-      // OpenCode model format: anthropic/claude-sonnet-4-6
-      const ocModel = model?.includes('/') ? model : `anthropic/${model || 'claude-sonnet-4-6'}`;
+      
+      // Use the model from config or fallback to your Nemotron
+      const defaultModel = process.env.OPENPROPHET_MODEL || 'openrouter/nvidia/nemotron-3-super-120b-a12b:free';
+      const ocModel = model?.includes('/') ? model : defaultModel;
 
-      // Check max tool rounds from permissions
       const perms = this._resolvePermissions();
       const maxToolRounds = perms.maxToolRoundsPerBeat || 25;
 
@@ -649,13 +688,12 @@ ${userBlock}`;
         '--model', ocModel,
       ];
 
-      // Continue session if we have one
+      // Continue existing session if available
       if (this._sessionId) {
         args.push('--session', this._sessionId);
       }
 
-      // Only include system prompt on first beat (new session) — subsequent beats
-      // on the same session already have it in context, saving ~2000 tokens/beat
+      // Only include full system prompt on new sessions
       const isNewSession = !this._sessionId;
       const fullPrompt = isNewSession
         ? `[SYSTEM INSTRUCTIONS - Follow these at all times]\n${this.systemPrompt}\n\n[END SYSTEM INSTRUCTIONS]\n\n${prompt}`
@@ -663,30 +701,28 @@ ${userBlock}`;
 
       if (!this._isMessageBeat) {
         this.state.emit('agent_log', {
-          message: `Spawning opencode (${ocModel})...`,
+          message: `Spawning opencode → ${ocModel}`,
           level: 'info',
         });
       }
 
-      const proc = spawn('opencode', args, {
+      const spawnOptions = {
         cwd: process.cwd(),
         env: {
           ...process.env,
           ...this.opencodeEnv,
           OPENPROPHET_SANDBOX_ID: this.sandboxId || '',
-          OPENPROPHET_ACCOUNT_ID: this.state.activeAccountId || this.accountId || '',
+          OPENPROPHET_ACCOUNT_ID: this.state.activeAccountId || '',
         },
         stdio: ['pipe', 'pipe', 'pipe'],
-      });
+        shell: process.platform === 'win32'
+      };
 
-      // Store reference so sendMessage() can kill it for interrupts
+      const proc = spawn('opencode', args, spawnOptions);
+
       this._proc = proc;
       this._interrupted = false;
 
-      // Write prompt via stdin then close it
-      proc.stdin.on('error', (err) => {
-        this.state.emit('agent_log', { message: `stdin error: ${err.message}`, level: 'error' });
-      });
       proc.stdin.write(fullPrompt);
       proc.stdin.end();
 
@@ -694,13 +730,11 @@ ${userBlock}`;
       let toolCalls = 0;
       let sessionId = null;
       let buffer = '';
-      let totalCost = 0;
-      let totalTokens = 0;
 
       proc.stdout.on('data', (chunk) => {
         buffer += chunk.toString();
         const lines = buffer.split('\n');
-        buffer = lines.pop(); // keep incomplete line in buffer
+        buffer = lines.pop();
 
         for (const line of lines) {
           if (!line.trim()) continue;
@@ -710,18 +744,16 @@ ${userBlock}`;
               addToolCall: () => toolCalls++,
               addText: (t) => { fullText += t; },
               setSession: (id) => { sessionId = id; },
-              addCost: (c) => { totalCost += c; },
-              addTokens: (t) => { totalTokens += t; },
+              addCost: () => {},
+              addTokens: () => {},
             });
-          } catch { /* skip unparseable lines */ }
+          } catch (e) {}
         }
       });
 
       proc.stderr.on('data', (chunk) => {
         const msg = chunk.toString().trim();
-        if (msg) {
-          this.state.emit('agent_log', { message: `[opencode] ${msg}`, level: 'info' });
-        }
+        if (msg) this.state.emit('agent_log', { message: `[opencode] ${msg}`, level: 'info' });
       });
 
       proc.on('error', (err) => {
@@ -729,11 +761,8 @@ ${userBlock}`;
       });
 
       proc.on('exit', (code, signal) => {
-        // Clear proc reference and cancel safety timeout
         this._proc = null;
-        if (this._beatTimeout) { clearTimeout(this._beatTimeout); this._beatTimeout = null; }
 
-        // Process remaining buffer
         if (buffer.trim()) {
           try {
             const event = JSON.parse(buffer);
@@ -741,50 +770,31 @@ ${userBlock}`;
               addToolCall: () => toolCalls++,
               addText: (t) => { fullText += t; },
               setSession: (id) => { sessionId = id; },
-              addCost: (c) => { totalCost += c; },
-              addTokens: (t) => { totalTokens += t; },
+              addCost: () => {},
+              addTokens: () => {},
             });
           } catch {}
         }
 
-        if (totalCost > 0) {
-          this.state.emit('agent_log', {
-            message: `Beat cost: $${totalCost.toFixed(4)} | Tokens: ${totalTokens}`,
-            level: 'info',
-          });
-        }
-
-        // If we were interrupted by a user message, resolve gracefully
         if (this._interrupted) {
-          this.state.emit('agent_log', {
-            message: `Beat interrupted by user (collected ${fullText.length} chars, ${toolCalls} tools before interrupt)`,
-            level: 'warning',
-          });
           resolve({ text: fullText, toolCalls, sessionId, interrupted: true, sessionEpoch });
           return;
         }
 
-        this.state.emit('agent_log', {
-          message: `opencode exited (code: ${code}, signal: ${signal}, text: ${fullText.length} chars, tools: ${toolCalls})`,
-          level: code === 0 ? 'info' : 'warning',
-        });
-
-        if (code !== 0 && code !== null && !fullText) {
-          resolve({ error: `opencode exited with code ${code} signal ${signal}`, text: fullText, toolCalls, sessionId, sessionEpoch });
-        } else if (signal && !fullText) {
-          resolve({ error: `opencode killed by ${signal}`, text: fullText, toolCalls, sessionId, sessionEpoch });
+        if (code !== 0 && !fullText) {
+          resolve({ error: `opencode exited with code ${code}`, text: fullText, toolCalls, sessionId, sessionEpoch });
         } else {
           resolve({ text: fullText, toolCalls, sessionId, sessionEpoch });
         }
       });
 
-      // Safety timeout - 5 minutes max per beat
+      // Increased timeout for large models like Nemotron
       this._beatTimeout = setTimeout(() => {
         if (proc && !proc.killed) {
-          this.state.emit('agent_log', { message: 'Beat timed out (5 min max), killing process.', level: 'warning' });
+          this.state.emit('agent_log', { message: 'Beat timed out (10 min max)', level: 'warning' });
           proc.kill('SIGTERM');
         }
-      }, 300000);
+      }, 600000); // 10 minutes
     });
   }
 

@@ -6,7 +6,6 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import axios from 'axios';
 import fs from 'fs/promises';
 import path from 'path';
@@ -14,20 +13,59 @@ import { storeTrade, findSimilarTrades, getTradeStats, getEmbeddingCount } from 
 
 // Configuration
 const TRADING_BOT_URL = process.env.TRADING_BOT_URL || 'http://localhost:4534';
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
 const OPENPROPHET_ACCOUNT_ID = process.env.OPENPROPHET_ACCOUNT_ID || 'default';
 const OPENPROPHET_SANDBOX_ID = process.env.OPENPROPHET_SANDBOX_ID || `sbx_${OPENPROPHET_ACCOUNT_ID}`;
 const SANDBOX_DATA_DIR = path.join(process.cwd(), 'data', 'sandboxes', OPENPROPHET_ACCOUNT_ID);
 const SUMMARIES_DIR = path.join(SANDBOX_DATA_DIR, 'news_summaries');
 const DECISIONS_DIR = path.join(SANDBOX_DATA_DIR, 'decisive_actions');
 
-// Initialize Gemini
-const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash-exp' });
+// Free fast summarization model
+const SUMMARY_MODEL = "deepseek/deepseek-v4-flash:free";
 
 // Ensure directories exist
 await fs.mkdir(SUMMARIES_DIR, { recursive: true });
 await fs.mkdir(DECISIONS_DIR, { recursive: true });
+
+// Summarization helper using OpenRouter (free model)
+async function summarizeNews(newsText, articleCount) {
+  if (!OPENROUTER_API_KEY) {
+    return "⚠️ OPENROUTER_API_KEY is not set. Cannot generate summary.";
+  }
+
+  const prompt = `You are a financial news analyst. Below are ${articleCount} news articles from various sources.
+
+Please provide:
+1. A concise executive summary (2-3 paragraphs)
+2. Key market themes and trends identified
+3. Notable stock mentions and sentiment
+4. Any actionable insights for traders
+
+News articles:
+${newsText}
+
+Provide a well-structured analysis that a trader could use to make informed decisions.`;
+
+  try {
+    const response = await axios.post('https://openrouter.ai/api/v1/chat/completions', {
+      model: SUMMARY_MODEL,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.7,
+      max_tokens: 900
+    }, {
+      headers: {
+        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+        'HTTP-Referer': 'http://localhost',
+        'X-Title': 'OpenProphet'
+      }
+    });
+
+    return response.data.choices[0].message.content;
+  } catch (error) {
+    console.error('[MCP] Summarization error:', error.message);
+    return "Failed to generate AI summary due to API error or rate limit.";
+  }
+}
 
 // Helper to call trading bot API - resolves correct port per sandbox
 async function getTradingBotUrl() {
@@ -71,7 +109,7 @@ async function callTradingBot(endpoint, method = 'GET', data = null) {
 // Create MCP server
 const server = new Server(
   {
-    name: 'openprophet',
+    name: 'prophet_openprophet',
     version: '1.0.0',
   },
   {
@@ -86,7 +124,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [
       {
-        name: 'get_account',
+        name: 'prophet_get_account',
         description: 'Get trading account information including cash, buying power, and portfolio value',
         inputSchema: {
           type: 'object',
@@ -94,7 +132,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_positions',
+        name: 'prophet_get_positions',
         description: 'Get all open positions in the trading account',
         inputSchema: {
           type: 'object',
@@ -102,7 +140,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_orders',
+        name: 'prophet_get_orders',
         description: 'Get all orders (open, filled, cancelled)',
         inputSchema: {
           type: 'object',
@@ -110,7 +148,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'place_buy_order',
+        name: 'prophet_place_buy_order',
         description: 'Place a buy order for a stock or option',
         inputSchema: {
           type: 'object',
@@ -137,7 +175,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'place_sell_order',
+        name: 'prophet_place_sell_order',
         description: 'Place a sell order for a stock or option',
         inputSchema: {
           type: 'object',
@@ -164,7 +202,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'place_managed_position',
+        name: 'prophet_place_managed_position',
         description: 'Open a managed position with automatic stop loss, take profit, and optional partial exits. Perfect for active swing trading.',
         inputSchema: {
           type: 'object',
@@ -254,21 +292,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_managed_positions',
+        name: 'prophet_get_managed_positions',
         description: 'List managed positions with optional status filter. By default, returns only ACTIVE positions for token efficiency. Use status="" or status="ALL" to get all positions.',
         inputSchema: {
           type: 'object',
           properties: {
             status: {
               type: 'string',
-              description: 'Filter by status. Leave empty or use "ALL" for all positions. Use PENDING, ACTIVE, PARTIAL, CLOSED, or STOPPED_OUT for specific statuses. Defaults to ACTIVE only.',
-              enum: ['PENDING', 'ACTIVE', 'PARTIAL', 'CLOSED', 'STOPPED_OUT', 'ALL', ''],
+              description: 'Filter by status. Use "ALL" for all positions. Defaults to ACTIVE only.',
+              enum: ['PENDING', 'ACTIVE', 'PARTIAL', 'CLOSED', 'STOPPED_OUT', 'ALL'],
             },
           },
         },
       },
       {
-        name: 'get_managed_position',
+        name: 'prophet_get_managed_position',
         description: 'Get details of a specific managed position by ID',
         inputSchema: {
           type: 'object',
@@ -282,7 +320,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'close_managed_position',
+        name: 'prophet_close_managed_position',
         description: 'Manually close a managed position (cancels all orders and exits at market)',
         inputSchema: {
           type: 'object',
@@ -296,7 +334,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'cancel_order',
+        name: 'prophet_cancel_order',
         description: 'Cancel an open order by ID',
         inputSchema: {
           type: 'object',
@@ -310,7 +348,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_quote',
+        name: 'prophet_get_quote',
         description: 'Get real-time quote data (bid/ask prices) for a stock symbol',
         inputSchema: {
           type: 'object',
@@ -324,7 +362,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_latest_bar',
+        name: 'prophet_get_latest_bar',
         description: 'Get the latest price bar (OHLCV data) for a stock symbol',
         inputSchema: {
           type: 'object',
@@ -338,7 +376,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_historical_bars',
+        name: 'prophet_get_historical_bars',
         description: 'Get historical price bars for technical analysis. Returns OHLCV data for the specified date range and timeframe.',
         inputSchema: {
           type: 'object',
@@ -365,7 +403,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_news',
+        name: 'prophet_get_news',
         description: 'Get latest news from Google News RSS feed',
         inputSchema: {
           type: 'object',
@@ -378,7 +416,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_news_by_topic',
+        name: 'prophet_get_news_by_topic',
         description: 'Get news for a specific topic (WORLD, NATION, BUSINESS, TECHNOLOGY, ENTERTAINMENT, SPORTS, SCIENCE, HEALTH)',
         inputSchema: {
           type: 'object',
@@ -393,7 +431,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'search_news',
+        name: 'prophet_search_news',
         description: 'Search for news by keyword or stock symbol',
         inputSchema: {
           type: 'object',
@@ -411,7 +449,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_market_news',
+        name: 'prophet_get_market_news',
         description: 'Get market news, optionally filtered by stock symbols',
         inputSchema: {
           type: 'object',
@@ -424,7 +462,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'aggregate_and_summarize_news',
+        name: 'prophet_aggregate_and_summarize_news',
         description: 'Aggregate news from multiple sources and create an AI-powered summary using Gemini. Saves summary to a file.',
         inputSchema: {
           type: 'object',
@@ -447,7 +485,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'list_news_summaries',
+        name: 'prophet_list_news_summaries',
         description: 'List all saved news summaries',
         inputSchema: {
           type: 'object',
@@ -455,7 +493,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_news_summary',
+        name: 'prophet_get_news_summary',
         description: 'Get a specific news summary by filename',
         inputSchema: {
           type: 'object',
@@ -469,7 +507,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_marketwatch_topstories',
+        name: 'prophet_get_marketwatch_topstories',
         description: 'Get MarketWatch top stories',
         inputSchema: {
           type: 'object',
@@ -477,7 +515,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_marketwatch_realtime',
+        name: 'prophet_get_marketwatch_realtime',
         description: 'Get MarketWatch real-time headlines',
         inputSchema: {
           type: 'object',
@@ -485,7 +523,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_marketwatch_bulletins',
+        name: 'prophet_get_marketwatch_bulletins',
         description: 'Get MarketWatch breaking news bulletins',
         inputSchema: {
           type: 'object',
@@ -493,7 +531,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_marketwatch_marketpulse',
+        name: 'prophet_get_marketwatch_marketpulse',
         description: 'Get MarketWatch market pulse (brief up-to-the-minute market updates)',
         inputSchema: {
           type: 'object',
@@ -501,7 +539,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_marketwatch_all',
+        name: 'prophet_get_marketwatch_all',
         description: 'Get all MarketWatch news feeds aggregated',
         inputSchema: {
           type: 'object',
@@ -510,12 +548,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       // ── Economic Intelligence Feeds (free, no API key) ──────────────────
       {
-        name: 'get_treasury_data',
+        name: 'prophet_get_treasury_data',
         description: 'Get US Treasury data: national debt levels and average interest rates on government securities. No API key required. Updated daily.',
         inputSchema: { type: 'object', properties: {} },
       },
       {
-        name: 'get_global_events',
+        name: 'prophet_get_global_events',
         description: 'Get global news events from GDELT (Global Database of Events, Language, and Tone). Searches 100+ languages, updates every 15 minutes. No API key required.',
         inputSchema: {
           type: 'object',
@@ -525,35 +563,42 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_economic_indicators',
+        name: 'prophet_get_economic_indicators',
         description: 'Get key economic indicators from BLS: CPI, Core CPI, Unemployment Rate, Nonfarm Payrolls, PPI. No API key required.',
         inputSchema: { type: 'object', properties: {} },
       },
       {
-        name: 'get_market_snapshot',
+        name: 'prophet_get_market_snapshot',
         description: 'Get broad market snapshot from Yahoo Finance: indexes (SPY, QQQ, DIA, IWM), bonds, commodities (Gold, Oil), crypto (BTC, ETH), VIX. Includes 5-day history. No API key required.',
         inputSchema: { type: 'object', properties: {} },
       },
       {
-        name: 'get_defense_contracts',
+        name: 'prophet_get_defense_contracts',
         description: 'Get recent US defense/military contracts from USAspending.gov. Useful for defense sector signals. No API key required.',
         inputSchema: { type: 'object', properties: {} },
       },
       {
-        name: 'get_global_trade_flows',
+        name: 'prophet_get_global_trade_flows',
         description: 'Get global trade flow data from UN Comtrade for strategic commodities: crude, gas, gold, semiconductors. No API key required. Data lags 1-2 months.',
         inputSchema: { type: 'object', properties: {} },
       },
       {
-        name: 'get_quick_market_intelligence',
-        description: 'Get AI-powered quick market intelligence (Gemini-cleaned news from MarketWatch - 15 articles max, very fast)',
+        name: 'prophet_get_quick_market_intelligence',
+        description: 'Get AI-powered quick market intelligence summary. Focuses on actionable trading news, sentiment, and key movers.',
         inputSchema: {
           type: 'object',
-          properties: {},
+          properties: {
+            focus: {
+              type: 'string',
+              enum: ['general', 'stocks', 'tech', 'macro', 'all'],
+              description: 'Optional focus area',
+              default: 'all'
+            }
+          }
         },
       },
       {
-        name: 'analyze_stocks',
+        name: 'prophet_analyze_stocks',
         description: 'Analyze multiple stocks with comprehensive technical indicators, news, and AI-powered recommendations. Returns RSI, trend, volatility, support/resistance, catalysts, and trade recommendations for each stock.',
         inputSchema: {
           type: 'object',
@@ -568,7 +613,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_cleaned_news',
+        name: 'prophet_get_cleaned_news',
         description: 'Get AI-powered cleaned and aggregated news from multiple sources (Google News + MarketWatch)',
         inputSchema: {
           type: 'object',
@@ -599,7 +644,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'log_decision',
+        name: 'prophet_log_decision',
         description: 'Log a trading decision with reasoning to decisive_actions/ folder',
         inputSchema: {
           type: 'object',
@@ -625,7 +670,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'log_activity',
+        name: 'prophet_log_activity',
         description: 'Log AI trading activity to the daily activity log (positions, intelligence, decisions)',
         inputSchema: {
           type: 'object',
@@ -655,7 +700,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_activity_log',
+        name: 'prophet_get_activity_log',
         description: 'Get the current day\'s activity log showing all AI trading activities',
         inputSchema: {
           type: 'object',
@@ -663,7 +708,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'place_options_order',
+        name: 'prophet_place_options_order',
         description: 'Place an options order (calls or puts)',
         inputSchema: {
           type: 'object',
@@ -704,7 +749,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_options_positions',
+        name: 'prophet_get_options_positions',
         description: 'Get all open options positions',
         inputSchema: {
           type: 'object',
@@ -712,7 +757,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_options_position',
+        name: 'prophet_get_options_position',
         description: 'Get a specific options position by symbol',
         inputSchema: {
           type: 'object',
@@ -726,7 +771,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_options_chain',
+        name: 'prophet_get_options_chain',
         description: 'Get available options contracts for an underlying symbol with optional filtering. Use filters to reduce token usage. Use this to find valid option symbols before placing orders.',
         inputSchema: {
           type: 'object',
@@ -761,7 +806,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'wait',
+        name: 'prophet_wait',
         description: 'Wait for a specified duration in seconds. Useful for AI to pause between trading actions without blocking the user. Maximum 300 seconds (5 minutes).',
         inputSchema: {
           type: 'object',
@@ -779,7 +824,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_datetime',
+        name: 'prophet_get_datetime',
         description: 'Get the current date and time in a specified timezone. Defaults to America/New_York (US Eastern). Returns time, date, day of week, market status, and whether markets are likely open.',
         inputSchema: {
           type: 'object',
@@ -792,7 +837,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'find_similar_setups',
+        name: 'prophet_find_similar_setups',
         description: 'Find historically similar trading setups using AI vector similarity search. Query with natural language (e.g., "SPY gap up scalp") to find past trades with similar setups, reasoning, and market context. Returns similar trades with results, reasoning, and similarity scores.',
         inputSchema: {
           type: 'object',
@@ -822,7 +867,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'store_trade_setup',
+        name: 'prophet_store_trade_setup',
         description: 'Store a completed trade with AI embeddings for future similarity search. Use this after closing a trade to add it to the historical database with reasoning and market context.',
         inputSchema: {
           type: 'object',
@@ -860,7 +905,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_trade_stats',
+        name: 'prophet_get_trade_stats',
         description: 'Get statistics for trades matching filters (win rate, profit factor, avg result, best/worst). Useful for analyzing performance by symbol, strategy, or action.',
         inputSchema: {
           type: 'object',
@@ -882,7 +927,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       // ── Agent Self-Modification Tools ──────────────────────────
       {
-        name: 'update_agent_prompt',
+        name: 'prophet_update_agent_prompt',
         description: 'Update the active agent\'s custom system prompt. Use this when the user asks you to change your trading behavior, persona, or rules. The new prompt replaces the existing custom prompt.',
         inputSchema: {
           type: 'object',
@@ -896,7 +941,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'update_strategy_rules',
+        name: 'prophet_update_strategy_rules',
         description: 'Create a new trading strategy with the given rules and assign it to the current agent. Existing strategies are NEVER modified — a new one is always created so the operator can review it on the Agents page. ONLY use this when the user EXPLICITLY asks you to change trading rules.',
         inputSchema: {
           type: 'object',
@@ -908,7 +953,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_agent_config',
+        name: 'prophet_get_agent_config',
         description: 'Get the current agent configuration including active agent, strategy, model, heartbeat settings, and permissions. Useful for understanding your current setup before making changes.',
         inputSchema: {
           type: 'object',
@@ -916,7 +961,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'set_heartbeat',
+        name: 'prophet_set_heartbeat',
         description: 'Override the agent heartbeat interval. Use this to speed up or slow down your own heartbeat cycle based on market conditions or workload. For example, set to 60s during volatile markets or 600s when nothing is happening.',
         inputSchema: {
           type: 'object',
@@ -928,7 +973,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'update_permissions',
+        name: 'prophet_update_permissions',
         description: 'Update agent trading permissions/guardrails. Use this when the user asks to change risk limits, enable/disable trading types, etc.',
         inputSchema: {
           type: 'object',
@@ -945,7 +990,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'set_session_mode',
+        name: 'prophet_set_session_mode',
         description: 'Set session mode: "continuous" keeps conversation context across heartbeats (default), "fresh" starts a new session each heartbeat (better for long_horizon mode). Use fresh for long horizon strategies where each beat should be independent.',
         inputSchema: {
           type: 'object',
@@ -956,7 +1001,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_heartbeat_profiles',
+        name: 'prophet_get_heartbeat_profiles',
         description: 'List available heartbeat profiles/skills. These are predefined heartbeat configurations for different trading styles: active (high-frequency), passive (low-frequency), long_horizon (weekly/monthly check-ins), earnings_season (heightened vigilance), overnight (minimal overnight checks), scalp (rapid-fire).',
         inputSchema: {
           type: 'object',
@@ -964,7 +1009,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'apply_heartbeat_profile',
+        name: 'prophet_apply_heartbeat_profile',
         description: 'Apply a heartbeat profile to change your heartbeat intervals based on trading style. Use get_heartbeat_profiles to see available options.',
         inputSchema: {
           type: 'object',
@@ -978,7 +1023,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'get_heartbeat_phases',
+        name: 'prophet_get_heartbeat_phases',
         description: 'Get the current heartbeat phase time ranges (in minutes from midnight ET). This shows when each phase (pre_market, market_open, midday, market_close, after_hours, closed) is active.',
         inputSchema: {
           type: 'object',
@@ -986,7 +1031,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'update_heartbeat_phase',
+        name: 'prophet_update_heartbeat_phase',
         description: 'Update the time range for a heartbeat phase. Use get_heartbeat_phases to see current ranges.',
         inputSchema: {
           type: 'object',
@@ -1008,7 +1053,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'create_agent',
+        name: 'prophet_create_agent',
         description: 'Create a new agent persona. The agent will appear in the UI and can be assigned to any sandbox/account. Returns the new agent ID.',
         inputSchema: {
           type: 'object',
@@ -1023,7 +1068,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'create_strategy',
+        name: 'prophet_create_strategy',
         description: 'Create a new trading strategy with rules. The strategy will appear in the UI and can be assigned to any agent. Returns the new strategy ID.',
         inputSchema: {
           type: 'object',
@@ -1036,7 +1081,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         },
       },
       {
-        name: 'assign_agent_to_sandbox',
+        name: 'prophet_assign_agent_to_sandbox',
         description: 'Assign an agent to a specific sandbox/account. Use after creating an agent to activate it on an account.',
         inputSchema: {
           type: 'object',
@@ -1130,7 +1175,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     await enforcePermissions(name, args);
 
     switch (name) {
-      case 'get_account': {
+      case 'prophet_get_account': {
         const data = await callTradingBot('/account');
         return {
           content: [
@@ -1142,7 +1187,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_positions': {
+      case 'prophet_get_positions': {
         const data = await callTradingBot('/positions');
         return {
           content: [
@@ -1154,7 +1199,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_orders': {
+      case 'prophet_get_orders': {
         const data = await callTradingBot('/orders');
         return {
           content: [
@@ -1166,7 +1211,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'place_buy_order': {
+      case 'prophet_place_buy_order': {
         // Transform quantity to qty for API compatibility
         const requestData = {
           symbol: args.symbol,
@@ -1185,7 +1230,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'place_sell_order': {
+      case 'prophet_place_sell_order': {
         // Transform quantity to qty for API compatibility
         const requestData = {
           symbol: args.symbol,
@@ -1204,7 +1249,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'place_managed_position': {
+      case 'prophet_place_managed_position': {
         const data = await callTradingBot('/positions/managed', 'POST', args);
         return {
           content: [
@@ -1216,7 +1261,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_managed_positions': {
+      case 'prophet_get_managed_positions': {
         // Default to ACTIVE positions only for token efficiency
         // Use status="ALL" or status="" to get all positions
         let endpoint;
@@ -1260,7 +1305,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_managed_position': {
+      case 'prophet_get_managed_position': {
         const data = await callTradingBot(`/positions/managed/${args.position_id}`);
         return {
           content: [
@@ -1272,7 +1317,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'close_managed_position': {
+      case 'prophet_close_managed_position': {
         const data = await callTradingBot(`/positions/managed/${args.position_id}`, 'DELETE');
         return {
           content: [
@@ -1284,7 +1329,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'cancel_order': {
+      case 'prophet_cancel_order': {
         const data = await callTradingBot(`/orders/${args.order_id}`, 'DELETE');
         return {
           content: [
@@ -1296,7 +1341,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_quote': {
+      case 'prophet_get_quote': {
         const data = await callTradingBot(`/market/quote/${args.symbol}`);
         return {
           content: [
@@ -1308,7 +1353,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_latest_bar': {
+      case 'prophet_get_latest_bar': {
         const data = await callTradingBot(`/market/bar/${args.symbol}`);
         return {
           content: [
@@ -1320,7 +1365,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_historical_bars': {
+      case 'prophet_get_historical_bars': {
         let endpoint = `/market/bars/${args.symbol}`;
         const params = new URLSearchParams();
         if (args.start_date) params.append('start', args.start_date);
@@ -1339,7 +1384,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_news': {
+      case 'prophet_get_news': {
         const limit = args.limit || 20;
         const data = await callTradingBot(`/news?limit=${limit}`);
         return {
@@ -1352,7 +1397,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_news_by_topic': {
+      case 'prophet_get_news_by_topic': {
         // Use compact mode to reduce token usage
         const data = await callTradingBot(`/news/topic/${args.topic}?compact=true`);
         return {
@@ -1365,7 +1410,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'search_news': {
+      case 'prophet_search_news': {
         const limit = args.limit || 20;
         const data = await callTradingBot(`/news/search?q=${encodeURIComponent(args.query)}&limit=${limit}`);
         return {
@@ -1378,7 +1423,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         };
       }
 
-      case 'get_market_news': {
+      case 'prophet_get_market_news': {
         const endpoint = args.symbols
           ? `/news/market?symbols=${encodeURIComponent(args.symbols)}`
           : '/news/market';
@@ -1392,8 +1437,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           ],
         };
       }
-
-      case 'aggregate_and_summarize_news': {
+      case 'prophet_aggregate_and_summarize_news': {
         const { topics = [], symbols = [], max_articles = 10 } = args;
         const allNews = [];
 
@@ -1430,12 +1474,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           };
         }
 
-        // Prepare news for Gemini
+        // Prepare news for summarization
         const newsText = allNews.map((article, i) =>
           `[${i + 1}] ${article.title}\nSource: ${article.source || 'Unknown'} (${article.source_type})\nPublished: ${article.pub_date}\nDescription: ${article.description?.replace(/<[^>]*>/g, '').substring(0, 200) || 'N/A'}\n`
         ).join('\n');
 
-        // Generate summary with Gemini
+        // === FREE OPENROUTER SUMMARIZATION ===
+        const summaryModel = "deepseek/deepseek-v4-flash:free";
+        
         const prompt = `You are a financial news analyst. Below are ${allNews.length} news articles from various sources.
 
 Please provide:
@@ -1449,8 +1495,29 @@ ${newsText}
 
 Provide a well-structured analysis that a trader could use to make informed decisions.`;
 
-        const result = await model.generateContent(prompt);
-        const summary = result.response.text();
+        let summary = "Failed to generate summary.";
+
+        try {
+          const response = await axios.post('https://openrouter.ai/api/v1/chat/completions', {
+            model: summaryModel,
+            messages: [
+              { role: "user", content: prompt }
+            ],
+            temperature: 0.7,
+            max_tokens: 900
+          }, {
+            headers: {
+              'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+              'HTTP-Referer': 'http://localhost',
+              'X-Title': 'OpenProphet'
+            }
+          });
+
+          summary = response.data.choices[0].message.content;
+        } catch (error) {
+          console.error('[MCP] Summarization failed:', error.message);
+          summary = "⚠️ Could not generate AI summary (API error or rate limit).";
+        }
 
         // Save summary to file
         const timestamp = new Date().toISOString().replace(/:/g, '-').split('.')[0];
@@ -1463,6 +1530,7 @@ Provide a well-structured analysis that a trader could use to make informed deci
 - Topics: ${topics.join(', ') || 'None'}
 - Symbols: ${symbols.join(', ') || 'None'}
 - Total Articles: ${allNews.length}
+- Model: ${summaryModel}
 
 ---
 
@@ -1492,7 +1560,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'list_news_summaries': {
+      case 'prophet_list_news_summaries': {
         const files = await fs.readdir(SUMMARIES_DIR);
         const summaryFiles = files.filter(f => f.endsWith('.md'));
         return {
@@ -1505,7 +1573,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_news_summary': {
+      case 'prophet_get_news_summary': {
         // Sanitize filename — prevent path traversal
         const safeName = path.basename(args.filename);
         const filepath = path.join(SUMMARIES_DIR, safeName);
@@ -1520,7 +1588,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_marketwatch_topstories': {
+      case 'prophet_get_marketwatch_topstories': {
         const data = await callTradingBot('/news/marketwatch/topstories');
         return {
           content: [
@@ -1532,7 +1600,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_marketwatch_realtime': {
+      case 'prophet_get_marketwatch_realtime': {
         const data = await callTradingBot('/news/marketwatch/realtime');
         return {
           content: [
@@ -1544,7 +1612,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_marketwatch_bulletins': {
+      case 'prophet_get_marketwatch_bulletins': {
         const data = await callTradingBot('/news/marketwatch/bulletins');
         return {
           content: [
@@ -1556,7 +1624,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_marketwatch_marketpulse': {
+      case 'prophet_get_marketwatch_marketpulse': {
         const data = await callTradingBot('/news/marketwatch/marketpulse');
         return {
           content: [
@@ -1568,7 +1636,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_marketwatch_all': {
+      case 'prophet_get_marketwatch_all': {
         const data = await callTradingBot('/news/marketwatch/all');
         return {
           content: [
@@ -1581,46 +1649,87 @@ ${allNews.map((article, i) =>
       }
 
       // ── Economic Intelligence Feeds ──────────────────────────────────────
-      case 'get_treasury_data': {
+      case 'prophet_get_treasury_data': {
         const data = await callTradingBot('/feeds/treasury');
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
-      case 'get_global_events': {
+      case 'prophet_get_global_events': {
         let endpoint = '/feeds/gdelt';
         if (args.query) endpoint += `?q=${encodeURIComponent(args.query)}`;
         const data = await callTradingBot(endpoint);
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
-      case 'get_economic_indicators': {
+      case 'prophet_get_economic_indicators': {
         const data = await callTradingBot('/feeds/bls');
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
-      case 'get_market_snapshot': {
+      case 'prophet_get_market_snapshot': {
         const data = await callTradingBot('/feeds/yfinance');
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
-      case 'get_defense_contracts': {
+      case 'prophet_get_defense_contracts': {
         const data = await callTradingBot('/feeds/usaspending');
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
-      case 'get_global_trade_flows': {
+      case 'prophet_get_global_trade_flows': {
         const data = await callTradingBot('/feeds/comtrade');
         return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
       }
+      // ==================== HANDLER ====================
+      case 'prophet_get_quick_market_intelligence': {
+        try {
+          const { focus = 'all' } = params;   // params comes from the request
 
-      case 'get_quick_market_intelligence': {
-        const data = await callTradingBot('/intelligence/quick-market');
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(data, null, 2),
-            },
-          ],
-        };
+          console.log(`[INTEL] Getting market intelligence - focus: ${focus}`);
+
+          const data = await callTradingBot('/intelligence/quick-market', {
+            method: 'POST',
+            body: JSON.stringify({ focus })
+          });
+
+          // If backend fails, return graceful fallback
+          if (!data || data.error) {
+            throw new Error(data?.error || 'Backend unavailable');
+          }
+
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  success: true,
+                  summary: data.summary || "Market is relatively quiet right now.",
+                  sentiment: data.sentiment || "neutral",
+                  key_movers: data.key_movers || [],
+                  top_stories: data.stories?.slice(0, 6) || [],
+                  timestamp: new Date().toISOString()
+                }, null, 2),
+              },
+            ],
+          };
+
+        } catch (error) {
+          console.error('[INTEL] Error:', error.message);
+
+          // Fallback response so the agent doesn't break
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  success: false,
+                  summary: "⚠️ Could not fetch live market news at the moment. Primary news source is temporarily unavailable.",
+                  sentiment: "neutral",
+                  note: "You can still analyze specific stocks using analyze_stocks tool.",
+                  timestamp: new Date().toISOString()
+                }, null, 2),
+              },
+            ],
+          };
+        }
       }
 
-      case 'analyze_stocks': {
+      case 'prophet_analyze_stocks': {
         const data = await callTradingBot('/intelligence/analyze-multiple', 'POST', args);
         return {
           content: [
@@ -1632,7 +1741,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_cleaned_news': {
+      case 'prophet_get_cleaned_news': {
         const requestBody = {
           include_google: args.include_google,
           include_marketwatch: args.include_marketwatch,
@@ -1651,7 +1760,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'log_activity': {
+      case 'prophet_log_activity': {
         const data = await callTradingBot('/activity/log', 'POST', {
           type: args.type,
           action: args.action,
@@ -1669,7 +1778,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_activity_log': {
+      case 'prophet_get_activity_log': {
         const data = await callTradingBot('/activity/current');
         return {
           content: [
@@ -1681,7 +1790,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'log_decision': {
+      case 'prophet_log_decision': {
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         const filename = `${timestamp}_${args.action}${args.symbol ? '_' + args.symbol : ''}.json`;
         const filepath = path.join(DECISIONS_DIR, filename);
@@ -1708,7 +1817,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'place_options_order': {
+      case 'prophet_place_options_order': {
         const requestData = {
           symbol: args.symbol,
           underlying: args.underlying,
@@ -1729,7 +1838,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_options_positions': {
+      case 'prophet_get_options_positions': {
         const data = await callTradingBot('/options/positions');
         return {
           content: [
@@ -1741,7 +1850,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_options_position': {
+      case 'prophet_get_options_position': {
         const data = await callTradingBot(`/options/position/${args.symbol}`);
         return {
           content: [
@@ -1753,7 +1862,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_options_chain': {
+      case 'prophet_get_options_chain': {
         let endpoint = `/options/chain/${args.symbol}`;
         const params = new URLSearchParams();
 
@@ -1776,7 +1885,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'wait': {
+      case 'prophet_wait': {
         const seconds = Math.min(Math.max(args.seconds, 1), 300); // Clamp between 1-300 seconds
         const reason = args.reason || 'Waiting';
 
@@ -1794,7 +1903,7 @@ ${allNews.map((article, i) =>
         };
       }
 
-      case 'get_datetime': {
+      case 'prophet_get_datetime': {
         const timezone = args.timezone || 'America/New_York';
         const now = new Date();
 
@@ -1904,7 +2013,7 @@ ${allNews.map((article, i) =>
       }
 
       // Vector DB: Find similar trading setups
-      case 'find_similar_setups': {
+      case 'prophet_find_similar_setups': {
         const { query, limit = 5, symbol, strategy, action } = args;
 
         const filters = {};
@@ -1940,7 +2049,7 @@ ${i + 1}. ${trade.symbol} ${trade.action} - ${trade.strategy}
       }
 
       // Vector DB: Store trade setup
-      case 'store_trade_setup': {
+      case 'prophet_store_trade_setup': {
         const { symbol, action, strategy, result_pct, result_dollars, reasoning, market_context } = args;
 
         const now = new Date();
@@ -1978,7 +2087,7 @@ You can now use find_similar_setups to find trades similar to this one.`,
       }
 
       // Vector DB: Get trade statistics
-      case 'get_trade_stats': {
+      case 'prophet_get_trade_stats': {
         const { symbol, strategy, action } = args;
 
         const filters = {};
@@ -2014,7 +2123,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
       }
 
       // ── Agent Self-Modification Tools ──────────────────────────
-      case 'update_agent_prompt': {
+      case 'prophet_update_agent_prompt': {
         const { prompt } = args;
         const configResp2 = await agentAxios.get(`${AGENT_URL}/api/sandboxes/${OPENPROPHET_SANDBOX_ID}/config`);
         const agentId = configResp2.data?.agent?.id || 'default';
@@ -2031,7 +2140,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'update_strategy_rules': {
+      case 'prophet_update_strategy_rules': {
         const { name: strategyName, rules } = args;
         const createResp = await agentAxios.post(`${AGENT_URL}/api/strategies`, {
           name: strategyName || 'Agent-Created Strategy',
@@ -2048,7 +2157,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'get_agent_config': {
+      case 'prophet_get_agent_config': {
         const [configResp, permResp, hbResp, sandboxResp] = await Promise.all([
           agentAxios.get(`${AGENT_URL}/api/config`),
           agentAxios.get(`${AGENT_URL}/api/permissions`, { params: AGENT_QUERY }),
@@ -2081,7 +2190,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'set_heartbeat': {
+      case 'prophet_set_heartbeat': {
         const seconds = Math.min(Math.max(args.seconds, 30), 3600);
         await agentAxios.post(`${AGENT_URL}/api/agent/heartbeat`, {
           seconds,
@@ -2093,7 +2202,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'update_permissions': {
+      case 'prophet_update_permissions': {
         await agentAxios.put(`${AGENT_URL}/api/permissions`, {
           ...args,
           sandboxId: OPENPROPHET_SANDBOX_ID,
@@ -2103,7 +2212,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'get_heartbeat_profiles': {
+      case 'prophet_get_heartbeat_profiles': {
         const resp = await agentAxios.get(`${AGENT_URL}/api/heartbeat/profiles`);
         const profiles = resp.data.profiles || {};
         let msg = 'Available heartbeat profiles:\n';
@@ -2113,7 +2222,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         return { content: [{ type: 'text', text: msg }] };
       }
 
-      case 'apply_heartbeat_profile': {
+      case 'prophet_apply_heartbeat_profile': {
         const { profile } = args;
         await agentAxios.post(`${AGENT_URL}/api/heartbeat/apply-profile`, {
           profile,
@@ -2124,7 +2233,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'get_heartbeat_phases': {
+      case 'prophet_get_heartbeat_phases': {
         const resp = await agentAxios.get(`${AGENT_URL}/api/heartbeat/phases`);
         const phases = resp.data.phases || {};
         let msg = 'Heartbeat phase time ranges (minutes from midnight ET):\n';
@@ -2134,7 +2243,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         return { content: [{ type: 'text', text: msg }] };
       }
 
-      case 'update_heartbeat_phase': {
+      case 'prophet_update_heartbeat_phase': {
         const { phase, start, end } = args;
         await agentAxios.put(`${AGENT_URL}/api/heartbeat/phases`, {
           phase,
@@ -2146,7 +2255,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'set_session_mode': {
+      case 'prophet_set_session_mode': {
         const { mode } = args;
         if (mode !== 'continuous' && mode !== 'fresh') {
           return { content: [{ type: 'text', text: 'Invalid mode. Use "continuous" or "fresh".' }], isError: true };
@@ -2160,7 +2269,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         return { content: [{ type: 'text', text: msg }] };
       }
 
-      case 'create_agent': {
+      case 'prophet_create_agent': {
         const { name: agentName, description, model, strategyId, customSystemPrompt } = args;
         const body = {
           name: agentName,
@@ -2177,7 +2286,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'create_strategy': {
+      case 'prophet_create_strategy': {
         const { name: stratName, description, customRules } = args;
         const body = {
           name: stratName,
@@ -2191,7 +2300,7 @@ Worst Trade: ${stats.worst_result_pct.toFixed(1)}% ($${stats.worst_result_dollar
         };
       }
 
-      case 'assign_agent_to_sandbox': {
+      case 'prophet_assign_agent_to_sandbox': {
         const { agentId, sandboxId } = args;
         const targetSandbox = sandboxId || OPENPROPHET_SANDBOX_ID;
         await agentAxios.put(`${AGENT_URL}/api/sandboxes/${targetSandbox}/agent`, {
