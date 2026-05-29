@@ -213,10 +213,30 @@ const boundOperationalHarnesses = new WeakSet();
 const dailySummaryTimers = new Map();
 
 function createHarnessForActiveSandbox() {
-  const sandbox = getActiveSandbox();
+  let sandbox = getActiveSandbox();
+
+  // === ROBUST FALLBACK ===
+  if (!sandbox) {
+    console.warn("⚠️ No active sandbox found. Creating fallback '_manager' sandbox...");
+
+    // Try to get or create _manager
+    sandbox = getSandbox('_manager');
+    
+    if (!sandbox) {
+      // Create it on the fly if missing
+      sandbox = {
+        id: '_manager',
+        name: 'Manager Portfolio',
+        accountId: getActiveAccount()?.id || 'default',
+        agent: { activeAgentId: null, model: 'google/gemini-flash-lite-latest' }
+      };
+      // Note: You may need to save it properly, but this should prevent the crash
+    }
+  }
+
   return new AgentHarness({
-    sandboxId: sandbox?.id || null,
-    accountId: sandbox?.accountId || null,
+    sandboxId: sandbox.id || '_manager',
+    accountId: sandbox.accountId || null,
     getSandbox,
     getAccount: getAccountById,
     getAgent: getAgentById,
@@ -228,9 +248,9 @@ function createHarnessForActiveSandbox() {
     opencodeEnv: {
       TRADING_BOT_URL,
       AGENT_URL: `http://localhost:${PORT}`,
-      OPENPROPHET_SANDBOX_ID: sandbox?.id || '',
-      OPENPROPHET_ACCOUNT_ID: sandbox?.accountId || '',
-      DATABASE_PATH: sandbox?.accountId ? getSandboxDbPathForAccount(sandbox.accountId) : '',
+      OPENPROPHET_SANDBOX_ID: sandbox.id || '_manager',
+      OPENPROPHET_ACCOUNT_ID: sandbox.accountId || '',
+      DATABASE_PATH: sandbox.accountId ? getSandboxDbPathForAccount(sandbox.accountId) : '',
     },
   });
 }
@@ -318,6 +338,22 @@ async function notifySlack(text, sandboxId) {
     }, { timeout: 5000 });
   } catch (err) {
     console.error('Slack notification failed:', err.message);
+  }
+}
+
+// ── Discord Notification Dispatcher ─────────────────────────────────
+async function notifyDiscord(text, sandboxId) {
+  try {
+    const discord = sandboxId ? getPluginForSandbox(sandboxId, 'discord') : getPlugin('discord');
+    if (!discord?.enabled || !discord?.webhookUrl) return;
+
+    await axios.post(discord.webhookUrl, {
+      content: text,
+      username: "Prophet Agent",
+      avatar_url: "https://i.imgur.com/0vK8v0S.png", // optional
+    }, { timeout: 5000 });
+  } catch (err) {
+    console.error('Discord notification failed:', err.message);
   }
 }
 

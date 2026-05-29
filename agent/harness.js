@@ -541,7 +541,7 @@ The user/operator is sending you a direct message. Read it carefully and respond
 ${userBlock}`;
 
     try {
-      const result = await this._runClaude(prompt, model);
+      const result = await this._runModel(prompt, model);
       if (result.error) throw new Error(result.error);
       // Text already streamed via _handleOpenCodeEvent agent_text events
       if (result.toolCalls) this.state.stats.toolCalls += result.toolCalls;

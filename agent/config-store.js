@@ -195,7 +195,7 @@ function defaultModels() {
 
   // Force include your main models as fallback
   return [
-    { id: 'openrouter/nvidia/nemotron-3-super-120b-a12b:free', name: 'Nemotron 3 Super 120B Free', description: 'OpenRouter - Very Strong' },
+    { id: 'openrouter/nvidia/nemotron-3-nano-30b-a3b:free', name: 'Nemotron 3 Super 120B Free', description: 'OpenRouter - Very Strong' },
     { id: 'deepseek/deepseek-v4-flash:free', name: 'Deepseek V4 Flash Free', description: 'Fast Free Model' },
     { id: 'google/gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', description: 'Google model' },
   ];
