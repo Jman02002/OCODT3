@@ -507,8 +507,8 @@ app.post('/api/manager/message', async (req, res) => {
 
     const config = getConfig();
     const mgr = config.manager || {};
-    const model = mgr.model || config.activeModel || 'anthropic/claude-sonnet-4-6';
-    const ocModel = model.includes('/') ? model : `anthropic/${model}`;
+    const model = mgr.model || process.env.OPENPROPHET_MANAGER_MODEL || 'openrouter/deepseek/deepseek-v4-flash:free';
+    const ocModel = model;   // Use exactly what we set (no forced prefix)
     const customPromptAddition = mgr.customPrompt ? `\n\n## Custom Instructions\n${mgr.customPrompt}` : '';
     
     const managerPrompt = `You are the OpenProphet Manager — a configuration and research assistant.
@@ -587,11 +587,18 @@ ${message.trim()}${customPromptAddition}`;
     // Kill any existing manager process
     if (_managerProc) { try { _managerProc.kill('SIGTERM'); } catch {} }
 
-    const proc = spawn('opencode', args, {
+   // Windows + OpenRouter compatible spawn
+    const spawnOptions = {
       cwd: process.cwd(),
-      env: { ...process.env },
+      env: { 
+        ...process.env,
+        OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY || '',
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
-    });
+      shell: process.platform === 'win32'
+    };
+
+    const proc = spawn('opencode', args, spawnOptions);
     _managerProc = proc;
 
     proc.stdin.write(fullPrompt);

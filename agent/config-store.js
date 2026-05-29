@@ -158,72 +158,101 @@ function defaultStrategies() {
     },
   ];
 }
-
 function defaultModels() {
   try {
-    const out = execSync('opencode models 2>&1', { encoding: 'utf-8', timeout: 10000 });
-    const lines = out.trim().split('\n').filter(l => l && l.includes('/'));
+    const out = execSync('opencode models 2>&1', { encoding: 'utf-8', timeout: 15000 });
+    console.log('[config-store] Raw opencode models output:', out.substring(0, 500) + '...');
+
+    const lines = out.trim().split('\n');
     const models = [];
     const seen = new Set();
-    
+
     for (const line of lines) {
-      const id = line.trim();
-      if (!id || seen.has(id)) continue;
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.includes('/')) continue;
+
+      const id = trimmed;
+      if (seen.has(id)) continue;
       seen.add(id);
-      
-      let name = id;
-      let description = '';
-      
-      if (id.startsWith('anthropic/')) {
-        const model = id.replace('anthropic/', '');
-        if (model.includes('opus')) {
-          name = `Claude Opus ${model.replace(/[^\d.]/g, '')}`;
-          description = 'Anthropic Opus model';
-        } else if (model.includes('sonnet')) {
-          name = `Claude Sonnet ${model.replace(/[^\d.]/g, '')}`;
-          description = 'Anthropic Sonnet model';
-        } else if (model.includes('haiku')) {
-          name = `Claude Haiku ${model.replace(/[^\d.]/g, '')}`;
-          description = 'Anthropic Haiku model';
-        }
-      } else if (id.startsWith('openai/')) {
-        name = id.replace('openai/', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-        description = 'OpenAI model';
-      } else if (id.startsWith('google/')) {
-        name = 'Gemini ' + id.replace('google/', '').replace(/-/g, ' ');
-        description = 'Google model';
-      } else if (id.startsWith('openrouter/')) {
-        name = id.replace('openrouter/', '').replace(/:/g, ' ').replace(/-/g, ' ');
-        description = 'OpenRouter model';
-      } else if (id.startsWith('opencode/')) {
-        name = id.replace('opencode/', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-        description = 'OpenCode provider model';
-      } else {
-        name = id.split('/').pop().replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-        description = 'Available model';
-      }
-      
-      models.push({ id, name, description });
+
+      let name = id.replace('openrouter/', '').replace(/:/g, ' ').replace(/-/g, ' ');
+      name = name.split('/').pop().replace(/\b\w/g, c => c.toUpperCase());
+
+      models.push({ 
+        id, 
+        name: name || 'Unknown Model', 
+        description: id.startsWith('openrouter/') ? 'OpenRouter model' : 'Available model' 
+      });
     }
-    
+
     if (models.length > 0) {
-      console.log(`[config-store] Loaded ${models.length} models from opencode`);
+      console.log(`[config-store] Successfully loaded ${models.length} models`);
       return models;
     }
   } catch (err) {
-    console.log('[config-store] Could not load models from opencode, using defaults:', err.message);
+    console.error('[config-store] Failed to load models:', err.message);
   }
-  
+
+  // Force include your main models as fallback
   return [
-    { id: 'anthropic/claude-sonnet-4-6', name: 'Claude Sonnet 4.6', description: 'Best speed + intelligence, $3/$15 per MTok' },
-    { id: 'anthropic/claude-opus-4-6', name: 'Claude Opus 4.6', description: 'Most intelligent, best for agents, $5/$25 per MTok' },
-    { id: 'anthropic/claude-haiku-4-5', name: 'Claude Haiku 4.5', description: 'Fastest, near-frontier, $1/$5 per MTok' },
-    { id: 'anthropic/claude-sonnet-4-5', name: 'Claude Sonnet 4.5 (Legacy)', description: 'Previous gen Sonnet, $3/$15 per MTok' },
-    { id: 'anthropic/claude-opus-4-5', name: 'Claude Opus 4.5 (Legacy)', description: 'Previous gen Opus, $5/$25 per MTok' },
-    { id: 'anthropic/claude-sonnet-4-0', name: 'Claude Sonnet 4 (Legacy)', description: 'Original Sonnet 4, $3/$15 per MTok' },
-    { id: 'anthropic/claude-opus-4-0', name: 'Claude Opus 4 (Legacy)', description: 'Original Opus 4, $15/$75 per MTok' },
+    { id: 'openrouter/nvidia/nemotron-3-super-120b-a12b:free', name: 'Nemotron 3 Super 120B Free', description: 'OpenRouter - Very Strong' },
+    { id: 'deepseek/deepseek-v4-flash:free', name: 'Deepseek V4 Flash Free', description: 'Fast Free Model' },
+    { id: 'google/gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash Lite', description: 'Google model' },
   ];
 }
+// function defaultModels() {
+//   try {
+//     const out = execSync('opencode models 2>&1', { encoding: 'utf-8', timeout: 15000 });
+//     const lines = out.trim().split('\n').filter(l => l && l.includes('/'));
+//     const models = [];
+//     const seen = new Set();
+
+//     for (const line of lines) {
+//       const id = line.trim();
+//       if (!id || seen.has(id)) continue;
+//       seen.add(id);
+
+//       let name = id;
+//       let description = 'Available model';
+
+//       if (id.startsWith('nvidia/')) {
+//         name = id.replace('nvidia/', '').replace(/:/g, ' ').replace(/-/g, ' ');
+//         name = name.split('/').pop().replace(/\b\w/g, c => c.toUpperCase());
+//         description = 'nvidia model';
+//       } else if (id.startsWith('anthropic/')) {
+//         const model = id.replace('anthropic/', '');
+//         name = `Claude ${model.replace(/[^\d.]/g, '')}`;
+//         description = 'Anthropic model';
+//       } else if (id.startsWith('google/')) {
+//         name = 'Gemini ' + id.replace('google/', '').replace(/-/g, ' ');
+//         description = 'Google model';
+//       } else if (id.startsWith('openai/')) {
+//         name = id.replace('openai/', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+//         description = 'OpenAI model';
+//       } else if (id.startsWith('opencode/')) {
+//         name = id.replace('opencode/', '').replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+//         description = 'OpenCode provider model';
+//       } else {
+//         name = id.split('/').pop().replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+//       }
+
+//       models.push({ id, name, description });
+//     }
+
+//     if (models.length > 0) {
+//       console.log(`[config-store] Loaded ${models.length} models from opencode`);
+//       return models;
+//     }
+//   } catch (err) {
+//     console.log('[config-store] Could not load models from opencode:', err.message);
+//   }
+
+//   // Fallback
+//   return [
+//     { id: 'openrouter/nvidia/nemotron-3-super-120b-a12b:free', name: 'Nemotron 3 Super 120B Free', description: 'OpenRouter model' },
+//     { id: 'openrouter/deepseek/deepseek-v4-flash:free', name: 'Deepseek V4 Flash Free', description: 'OpenRouter model' },
+//   ];
+// }
 
 function createSandbox(account, overrides = {}) {
   const sandboxId = overrides.id || `sbx_${account.id}`;
