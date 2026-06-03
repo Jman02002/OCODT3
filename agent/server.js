@@ -711,34 +711,21 @@ ${message.trim()}${customPromptAddition}`;
     const proc = spawn('opencode', args, spawnOptions);
     _managerProc = proc;
 
-    // ─────────────────────────────────────────────────────────────
-    // Initialize Slack Socket Mode + Manager Integration
-    // ─────────────────────────────────────────────────────────────
-    setTimeout(() => {
-      console.log('Initializing Slack Socket Mode...');
-      
-      slackService.init(harness).catch(err => {
-        console.error('Slack init failed:', err.message);
-      });
+setTimeout(() => {
+  console.log('Initializing Slack Socket Mode...');
+  slackService.init().catch(err => {   // ← no harness
+    console.error('Slack init failed:', err.message);
+  });
 
-      console.log('Setting up Manager output piping...');
-
-      _managerProc.stdout.on('data', (data) => {
-        const output = data.toString().trim();
-        if (output && output.length > 3) {
-          console.log(`[Manager → Slack] ${output}`);
-          slackService.sendToSlack(output).catch(e => console.error("Slack send error:", e));
-        }
-      });
-
-      _managerProc.stderr.on('data', (data) => {
-        const output = data.toString().trim();
-        if (output) {
-          slackService.sendToSlack(`[Error] ${output}`).catch(() => {});
-        }
-      });
-
-    }, 2000);
+  // Piping for responses
+  _managerProc.stdout.on('data', (data) => {
+    const output = data.toString().trim();
+    if (output && output.length > 3) {
+      console.log(`[Manager → Slack] ${output}`);
+      slackService.sendToSlack(output).catch(() => {});
+    }
+  });
+}, 2000);
 
     proc.stdin.write(fullPrompt);
     proc.stdin.end();

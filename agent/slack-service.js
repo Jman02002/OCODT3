@@ -24,33 +24,38 @@ class SlackService {
         this.currentThreadTs = message.thread_ts || message.ts;
         this.slackSay = say;
 
-        console.log(`[Slack → Manager] ${userText}`);
+        console.log(`[Slack → Manager] Raw: ${userText}`);
 
-        // Try harness first
-        if (this.harness?.sendMessage) {
-          await this.harness.sendMessage(userText);
+        // Try multiple methods to get it into the manager
+        if (this.harness) {
+          // Option 1: Direct to harness
+          if (typeof this.harness.sendMessage === 'function') {
+            await this.harness.sendMessage(userText);
+          }
+          // Option 2: Broadcast like UI does
+          if (typeof this.harness.broadcast === 'function') {
+            this.harness.broadcast('user_message', { content: userText, source: 'slack' });
+          }
         }
 
         await say({
-          text: `✅ Sent to Manager: "${userText}"`,
+          text: `✅ Forwarded: "${userText}"`,
           thread_ts: this.currentThreadTs
         });
+
       } catch (err) {
         console.error('[Slack] Error:', err);
-        await say("Error forwarding message.").catch(() => {});
+        await say("Failed to forward.").catch(() => {});
       }
     });
 
     await this.app.start();
-    console.log('✅ Slack Socket Mode connected');
+    console.log('✅ Slack trying multiple input paths');
   }
 
   async sendToSlack(text) {
     if (this.slackSay && this.currentThreadTs) {
-      await this.slackSay({
-        text: text,
-        thread_ts: this.currentThreadTs
-      }).catch(() => {});
+      await this.slackSay({ text, thread_ts: this.currentThreadTs }).catch(() => {});
     }
   }
 }
