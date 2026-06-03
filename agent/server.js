@@ -13,6 +13,7 @@ import { AgentHarness, buildSystemPrompt } from './harness.js';
 import ChatStore from './chat-store.js';
 import AgentOrchestrator from './orchestrator.js';
 import { migrateLegacyDataForAccount } from './data-migration.js';
+import slackService from './slack-service.js';
 import {
   loadConfig, getConfig, saveConfig,
   addAccount, removeAccount, setActiveAccount, setActiveSandbox, getActiveAccount, getAccountById,
@@ -27,6 +28,7 @@ import {
   getHeartbeatProfiles, getPhaseTimeRanges, applyHeartbeatProfile, updatePhaseTimeRange,
 } from './config-store.js';
 import { App as SlackApp } from '@slack/bolt';
+
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, '..');
@@ -327,6 +329,12 @@ for (const evt of EVENTS) {
     broadcast(evt, { ...data, timestamp: new Date().toISOString() });
   });
 }
+
+// ── Slack Bidirectional Service ─────────────────────────────────────
+console.log('Initializing Slack Socket Mode...');
+slackService.init(harness).catch(err => {
+  console.error('Failed to initialize Slack:', err.message);
+});
 
 // ── Slack Notification Dispatcher ──────────────────────────────────
 async function notifySlack(text, sandboxId) {
@@ -702,6 +710,35 @@ ${message.trim()}${customPromptAddition}`;
 
     const proc = spawn('opencode', args, spawnOptions);
     _managerProc = proc;
+
+    // ─────────────────────────────────────────────────────────────
+    // Initialize Slack Socket Mode + Manager Integration
+    // ─────────────────────────────────────────────────────────────
+    setTimeout(() => {
+      console.log('Initializing Slack Socket Mode...');
+      
+      slackService.init(harness).catch(err => {
+        console.error('Slack init failed:', err.message);
+      });
+
+      console.log('Setting up Manager output piping...');
+
+      _managerProc.stdout.on('data', (data) => {
+        const output = data.toString().trim();
+        if (output && output.length > 3) {
+          console.log(`[Manager → Slack] ${output}`);
+          slackService.sendToSlack(output).catch(e => console.error("Slack send error:", e));
+        }
+      });
+
+      _managerProc.stderr.on('data', (data) => {
+        const output = data.toString().trim();
+        if (output) {
+          slackService.sendToSlack(`[Error] ${output}`).catch(() => {});
+        }
+      });
+
+    }, 2000);
 
     proc.stdin.write(fullPrompt);
     proc.stdin.end();
