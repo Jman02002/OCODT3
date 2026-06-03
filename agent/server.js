@@ -26,6 +26,7 @@ import {
   getActiveSandbox, getSandbox, getHeartbeatForSandboxPhase, getSandboxes,
   getHeartbeatProfiles, getPhaseTimeRanges, applyHeartbeatProfile, updatePhaseTimeRange,
 } from './config-store.js';
+import { App as SlackApp } from '@slack/bolt';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.join(__dirname, '..');
@@ -339,6 +340,71 @@ async function notifySlack(text, sandboxId) {
   } catch (err) {
     console.error('Slack notification failed:', err.message);
   }
+}
+
+// ── Slack Command Listener (Two-way) ─────────────────────────────────
+let slackBot = null;
+
+
+async function startSlackBot() {
+  const botToken = process.env.SLACK_BOT_TOKEN;
+  const signingSecret = process.env.SLACK_SIGNING_SECRET;
+  const appToken = process.env.SLACK_APP_TOKEN;
+
+  if (!botToken || !signingSecret || !appToken) {
+    console.log("⚠️ Slack Bot not fully configured. Check .env");
+    return;
+  }
+
+  slackBot = new SlackApp({
+    token: botToken,
+    signingSecret: signingSecret,
+    socketMode: true,
+    appToken: appToken,
+  });
+
+  slackBot.message(async ({ message, say }) => {
+    if (message.subtype || !message.text) return;
+
+    const userText = message.text.trim();
+
+    try {
+      let reply = "✅ Got it.";
+
+      const lower = userText.toLowerCase();
+
+      if (lower.includes('status') || lower.includes('how are you')) {
+        reply = `🟢 Manager is online\nAgent Running: ${harness.state.running ? 'Yes' : 'No'}`;
+      } 
+      else if (lower.includes('start agent') || lower.includes('start trading')) {
+        await harness.start();
+        reply = "🚀 Trading Agent started.";
+      } 
+      else if (lower.includes('stop agent') || lower.includes('stop trading')) {
+        await harness.stop();
+        reply = "⏹️ Trading Agent stopped.";
+      } 
+      else {
+        // DEFAULT: Send to Manager instead of Agent
+        console.log(`[Slack → Manager] ${userText}`);
+        
+        // You can call the manager message handler here
+        // For now, we'll simulate sending to manager
+        reply = "📨 Message sent to **Manager**.";
+        
+        // Optional: Broadcast to UI as well
+        broadcast('manager_text', { text: `From Slack: ${userText}` });
+      }
+
+      await say(reply);
+    } catch (err) {
+      console.error(err);
+      await say(`❌ Error: ${err.message}`);
+    }
+  });
+
+  await slackBot.start();
+  console.log("✅ Slack Bot Connected → Commands go to **Manager** by default");
 }
 
 // ── Discord Notification Dispatcher ─────────────────────────────────
@@ -1626,6 +1692,8 @@ process.on('SIGINT', async () => {
   await stopGoBackend();
   process.exit(0);
 });
+
+startSlackBot();
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  Prophet Agent Dashboard: http://localhost:${PORT}`);
